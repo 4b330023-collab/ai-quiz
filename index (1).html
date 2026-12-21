@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 熟不熟｜個人 / 多人 PK 搶答與觀戰牆</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js">
+// Generate falling snowflakes for Christmas atmosphere
+(function initSnow() {
+  const wrap = document.getElementById('snowflakes');
+  if (!wrap) return;
+  const chars = ['❄', '❅', '❆', '•'];
+  for (let i = 0; i < 28; i++) {
+    const el = document.createElement('div');
+    el.className = 'snowflake';
+    el.textContent = chars[i % chars.length];
+    el.style.left = Math.random() * 100 + '%';
+    el.style.fontSize = (10 + Math.random() * 14) + 'px';
+    el.style.animationDuration = (7 + Math.random() * 9) + 's';
+    el.style.animationDelay = (-Math.random() * 10) + 's';
+    wrap.appendChild(el);
+  }
+})();
+</script>
+<style>
+  :root {
+    --bg: #0b241c;
+    --card: rgba(15, 38, 30, 0.88);
+    --card2: rgba(10, 26, 20, 0.9);
+    --border: #2f5e4e;
+    --text: #f8fafc;
+    --muted: #cbd5e1;
+    --accent: #fbbf24;
+    --ok: #22c55e;
+    --bad: #ef4444;
+    --warn: #f59e0b;
+    --purple: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", "PingFang TC", sans-serif;
+    background: radial-gradient(circle at 20% 20%, #7f1d1d 0%, transparent 45%),
+                radial-gradient(circle at 80% 10%, #14532d 0%, transparent 50%),
+                linear-gradient(160deg, #09221a 0%, #123326 45%, #3b0d0d 100%);
+    background-attachment: fixed;
+    color: var(--text);
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    padding: 16px;
+    overflow-x: hidden;
+  }
+  .snowflakes {
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 0;
+    overflow: hidden;
+  }
+  .snowflake {
+    position: absolute;
+    top: -10%;
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 16px;
+    user-select: none;
+    animation: fall linear infinite;
+  }
+  @keyframes fall {
+    0% { transform: translateY(0vh) rotate(0deg); opacity: 0.9; }
+    100% { transform: translateY(115vh) rotate(360deg); opacity: 0.25; }
+  }
+  .app { position: relative; z-index: 1; }
+  .card { backdrop-filter: blur(6px); }
+  .app {
+    width: 100%;
+    max-width: 900px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.4);
+    margin-bottom: 16px;
+  }
+  h1 { margin: 0 0 6px; font-size: 24px; color: var(--accent); text-align: center; }
+  h2 { margin: 0 0 12px; font-size: 18px; color: var(--text); }
+  .subtitle { text-align: center; color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  .rules { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .badge {
+    font-size: 12px; font-weight: bold; padding: 5px 12px; border-radius: 999px;
+    background: var(--card2); border: 1px solid var(--border);
+  }
+  .badge.ok { color: var(--ok); border-color: rgba(34,197,94,0.4); }
+  .badge.bad { color: var(--bad); border-color: rgba(239,68,68,0.4); }
+  .badge.warn { color: var(--warn); border-color: rgba(245,158,11,0.4); }
+  .badge.fast { color: var(--accent); border-color: rgba(56,189,248,0.4); }
+
+  .mode-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px;
+  }
+  @media (max-width: 640px) {
+    .mode-grid { grid-template-columns: 1fr; }
+    .layout-2 { grid-template-columns: 1fr !important; }
+  }
+  .mode-btn {
+    padding: 16px 12px; border-radius: 12px; border: 2px solid var(--border);
+    background: var(--card2); color: var(--text); cursor: pointer; text-align: center;
+    transition: all 0.15s;
+  }
+  .mode-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .mode-btn.active { border-color: var(--accent); background: rgba(56,189,248,0.12); }
+  .mode-btn .icon { font-size: 26px; display: block; margin-bottom: 6px; }
+  .mode-btn .title { font-weight: bold; font-size: 15px; }
+  .mode-btn .desc { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .form-group { margin-bottom: 12px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  input, select {
+    width: 100%; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--card2); color: var(--text); font-size: 14px;
+  }
+  .btn {
+    padding: 12px 18px; border: none; border-radius: 10px; font-size: 15px;
+    font-weight: bold; cursor: pointer; color: #fff; transition: opacity 0.15s, transform 0.1s;
+  }
+  .btn:hover { opacity: 0.92; }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: linear-gradient(135deg, #0284c7, #2563eb); width: 100%; }
+  .btn-green { background: #16a34a; }
+  .btn-red { background: #dc2626; }
+  .btn-amber { background: #d97706; }
+  .btn-slate { background: #475569; }
+  .btn-sm { padding: 7px 12px; font-size: 13px; }
+
+  .top-bar {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    flex-wrap: wrap; margin-bottom: 12px; font-size: 13px;
+  }
+  .conn-dot {
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--bad); margin-right: 6px;
+  }
+  .conn-dot.on { background: var(--ok); }
+
+  .layout-2 {
+    display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: start;
+  }
+  .timer-wrap {
+    height: 10px; background: var(--card2); border-radius: 999px;
+    overflow: hidden; border: 1px solid var(--border); margin: 8px 0 4px;
+  }
+  .timer-bar { height: 100%; width: 100%; background: var(--ok); transition: width 0.1s linear; }
+  .timer-text { text-align: right; font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+
+  .topic-tag {
+    display: inline-block; font-size: 12px; padding: 3px 9px; border-radius: 6px;
+    background: rgba(56,189,248,0.15); color: var(--accent); font-weight: bold; margin-bottom: 8px;
+  }
+  .question-box {
+    background: var(--card2); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px; font-size: 20px; font-weight: bold; line-height: 1.5;
+    min-height: 100px; display: flex; align-items: center; justify-content: center; text-align: center;
+    margin-bottom: 14px;
+  }
+  .tf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .btn-tf {
+    padding: 18px 10px; font-size: 20px; font-weight: bold; border-radius: 12px;
+    border: 2px solid transparent; color: #fff; cursor: pointer;
+  }
+  .btn-tf.true { background: #16a34a; border-color: #22c55e; }
+  .btn-tf.false { background: #dc2626; border-color: #ef4444; }
+  .btn-tf:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .feedback {
+    padding: 12px 14px; border-radius: 12px; font-size: 14px; line-height: 1.5;
+    margin-bottom: 12px; display: none;
+  }
+  .feedback.ok { background: rgba(34,197,94,0.15); border: 1px solid var(--ok); color: #dcfce7; }
+  .feedback.bad { background: rgba(239,68,68,0.15); border: 1px solid var(--bad); color: #fee2e2; }
+  .feedback.warn { background: rgba(245,158,11,0.15); border: 1px solid var(--warn); color: #fef3c7; }
+  .feedback.info { background: rgba(56,189,248,0.12); border: 1px solid var(--accent); color: #e0f2fe; }
+
+  .lb-list { display: flex; flex-direction: column; gap: 8px; }
+  .lb-item {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--card2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 12px; font-size: 14px; transition: transform 0.2s;
+  }
+  .lb-item.me { border-color: var(--accent); background: rgba(56,189,248,0.1); }
+  .lb-rank { font-weight: bold; width: 28px; color: var(--warn); }
+  .lb-name { flex: 1; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lb-status { font-size: 11px; color: var(--muted); margin-right: 8px; }
+  .lb-score { font-weight: bold; font-size: 16px; color: var(--accent); min-width: 52px; text-align: right; }
+  .lb-speed { font-size: 11px; color: var(--muted); text-align: right; }
+
+  .host-bar {
+    background: rgba(168,85,247,0.12); border: 1px solid rgba(168,85,247,0.4);
+    border-radius: 12px; padding: 12px; margin-bottom: 14px;
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  }
+  .hidden { display: none !important; }
+  .hint { text-align: center; font-size: 12px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="snowflakes" id="snowflakes" aria-hidden="true"></div>
+<div class="app">
+  <!-- Start / Lobby Screen -->
+  <div id="lobbyScreen" class="card">
+    <h1>🎄 AI 熟不熟｜是非搶答題（聖誕特別版）🎅</h1>
+    <div class="subtitle">內建完整題庫（共 100 題）｜支援 MQTT 即時連線與觀戰排行榜</div>
+    <div class="rules">
+      <span class="badge ok">答對 +1 分</span>
+      <span class="badge bad">答錯 -1 分</span>
+      <span class="badge warn">時間到未答 -1 分</span>
+      <span class="badge fast">🏁 搶答：最快答對者得分結束本題</span>
+    </div>
+
+    <div class="mode-grid">
+      <div class="mode-btn active" id="modeSolo" onclick="selectMode('solo')">
+        <span class="icon">🎯</span>
+        <div class="title">個人限時版</div>
+        <div class="desc">單人計時搶答練習，答完立即看解析</div>
+      </div>
+      <div class="mode-btn" id="modeMulti" onclick="selectMode('multi')">
+        <span class="icon">⚔️</span>
+        <div class="title">多人 PK 搶答</div>
+        <div class="desc">同房號即時對戰，最快答對 +1 結束本題</div>
+      </div>
+      <div class="mode-btn" id="modeWatch" onclick="selectMode('watch')">
+        <span class="icon">👀</span>
+        <div class="title">觀戰牆（排行）</div>
+        <div class="desc">即時觀看題目、搶答結果與動態分數榜</div>
+      </div>
+    </div>
+
+    <!-- Solo Config -->
+    <div id="soloConfig">
+      <div class="form-row">
+        <div class="form-group">
+          <label>選擇主題</label>
+          <select id="soloTopic"><option value="ALL">全部主題（隨機抽題）</option></select>
+        </div>
+        <div class="form-group">
+          <label>題數</label>
+          <select id="soloCount">
+            <option value="10">10 題</option>
+            <option value="20" selected>20 題</option>
+            <option value="30">30 題</option>
+            <option value="50">50 題</option>
+            <option value="ALL">全部題目</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>每題倒數秒數</label>
+        <input type="number" id="soloTime" value="10" min="3" max="60">
+      </div>
+      <button class="btn btn-primary" onclick="startSolo()">🚀 開始個人搶答</button>
+    </div>
+
+    <!-- Multi / Watch Config -->
+    <div id="multiConfig" class="hidden">
+      <div class="form-row">
+        <div class="form-group">
+          <label>房號（同房號即可對戰 / 觀戰）</label>
+          <input type="text" id="roomInput" value="AI2026" placeholder="輸入房號">
+        </div>
+        <div class="form-group" id="nameGroup">
+          <label>你的暱稱</label>
+          <input type="text" id="nameInput" value="玩家1" placeholder="例如：小晴、小安">
+        </div>
+      </div>
+      <div class="form-row" id="hostConfigRow">
+        <div class="form-group">
+          <label>主持選項（房主出題用）</label>
+          <select id="multiTopic"><option value="ALL">全部主題（隨機抽題）</option></select>
+        </div>
+        <div class="form-group">
+          <label>每題限時秒數（0 = 不限時）</label>
+          <input type="number" id="multiTime" value="15" min="0" max="60">
+        </div>
+      </div>
+      <div class="form-group" id="isHostWrap">
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--text);">
+          <input type="checkbox" id="isHostCheck" style="width:auto;">
+          我是本房房主（負責按「開始下一題」出題）
+        </label>
+      </div>
+      <button class="btn btn-primary" onclick="enterRoom()">🚪 進入房間</button>
+    </div>
+  </div>
+
+  <!-- Game Screen (Solo or Multi/Watch) -->
+  <div id="gameScreen" class="hidden">
+    <div class="card" style="padding:14px 18px;">
+      <div class="top-bar" style="margin-bottom:0;">
+        <div>
+          <span class="conn-dot" id="connDot"></span>
+          <b id="roomBadge">個人模式</b>
+          <span style="color:var(--muted); margin-left:8px;" id="roleBadge"></span>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn btn-slate btn-sm hidden" id="copyLinkBtn" onclick="copyInviteLink()">🔗 複製邀請連結</button>
+          <button class="btn btn-slate btn-sm" onclick="backToLobby()">← 返回大廳</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Host Controls (only visible to host in multi mode) -->
+    <div class="host-bar hidden" id="hostBar">
+      <div style="font-size:13px;"><b>👑 房主控制台：</b><span id="hostHint">可隨時發送新題目</span></div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-green btn-sm" id="hostStartBtn" onclick="hostNextQuestion()">▶️ 開始 / 下一題</button>
+        <button class="btn btn-red btn-sm" onclick="hostResetRoom()">🔄 重置房間與分數</button>
+      </div>
+    </div>
+
+    <div class="layout-2" id="gameLayout">
+      <!-- Left: Question Area -->
+      <div class="card">
+        <div class="top-bar">
+          <span id="qProgress">準備中</span>
+          <span id="myScoreDisp" style="color:var(--accent); font-weight:bold;">我的分數：0</span>
+        </div>
+        <div class="timer-wrap"><div class="timer-bar" id="timerBar"></div></div>
+        <div class="timer-text" id="timerText">等待出題...</div>
+
+        <div class="topic-tag" id="qTopic">主題</div>
+        <div class="question-box" id="qText">等待房主按下「開始 / 下一題」...</div>
+
+        <div class="tf-grid" id="tfButtons">
+          <button class="btn-tf true" id="btnTrue" onclick="submitAnswer('是')" disabled>⭕ 是 (O)</button>
+          <button class="btn-tf false" id="btnFalse" onclick="submitAnswer('否')" disabled>❌ 否 (X)</button>
+        </div>
+
+        <div class="feedback" id="feedbackBox"></div>
+        <button class="btn btn-primary hidden" id="soloNextBtn" onclick="soloNext()">下一題 ➜</button>
+        <div class="hint" id="shortcutHint">快捷鍵：O / ← 是 ｜ X / → 否 ｜ 空白鍵 下一題</div>
+      </div>
+
+      <!-- Right: Live Leaderboard (Watch Wall) -->
+      <div class="card" id="leaderboardCard">
+        <h2 style="display:flex; justify-content:space-between; align-items:center;">
+          <span>🏆 即時排行榜</span>
+          <span style="font-size:12px; color:var(--muted);" id="playerCountDisp">0 人</span>
+        </h2>
+        <div class="lb-list" id="lbList">
+          <div style="color:var(--muted); font-size:13px; text-align:center; padding:16px 0;">尚無玩家加入</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ALL_QUESTIONS = [{"題號": 1, "主題": "回答可信度", "題目": "回答寫得很肯定，就能證明 AI 查過資料。", "答案": "否", "解析": "肯定的語氣只反映表達方式，不能證明模型查過來源。", "文件": "D01", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "Does ChatGPT tell the truth?", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 2, "主題": "回答可信度", "題目": "即使列出作者與期刊，這篇論文仍可能不存在。", "答案": "是", "解析": "模型可能拼出看似完整的引用，須用篇名、作者回查期刊。", "文件": "D01", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "Does ChatGPT tell the truth?", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 3, "主題": "回答可信度", "題目": "只要引號完整，就能把 AI 給的句子當成作者原話。", "答案": "否", "解析": "引號只標示格式，必須找到原文才能確認逐字引述。", "文件": "D01", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "Does ChatGPT tell the truth?", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 4, "主題": "回答可信度", "題目": "整理簡報前，應回到原始統計核對 AI 提供的數字。", "答案": "是", "解析": "確認數字時還要對照統計期間、單位與調查對象。", "文件": "D01", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "Does ChatGPT tell the truth?", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 5, "主題": "回答可信度", "題目": "生成的文章文法正確，代表其中日期也可信。", "答案": "否", "解析": "文句流暢和日期正確是兩件事，日期要另外查核。", "文件": "D01", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "Does ChatGPT tell the truth?", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 6, "主題": "工具與時效", "題目": "查本週異動時，可以要求搜尋近期公告再核對日期。", "答案": "是", "解析": "近期公告有助補足訓練資料的時間落差，還要看生效時間。", "文件": "D02", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "New tools can improve factual accuracy", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 7, "主題": "工具與時效", "題目": "只要打開聊天視窗，模型就已讀過今天的全部新聞。", "答案": "否", "解析": "聊天視窗不代表已連網查詢，更不代表讀過所有新聞。", "文件": "D02", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "New tools can improve factual accuracy", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 8, "主題": "工具與時效", "題目": "處理一份試算表時，可用資料分析工具協助畫圖。", "答案": "是", "解析": "在支援資料分析的環境中，可以請工具從表格產生圖表。", "文件": "D02", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "New tools can improve factual accuracy", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 9, "主題": "工具與時效", "題目": "回答附上搜尋結果，就可以跳過資料日期的檢查。", "答案": "否", "解析": "舊公告也可能出現在搜尋結果中，需核對日期。", "文件": "D02", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "New tools can improve factual accuracy", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 10, "主題": "工具與時效", "題目": "問最新規定時，值得確認模型是否真的用了搜尋工具。", "答案": "是", "解析": "是否查過近期資料會影響時效判斷，可以要求列出查到的來源。", "文件": "D02", "來源": "OpenAI｜ChatGPT 的回答可信嗎？", "位置": "New tools can improve factual accuracy", "網址": "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"}, {"題號": 11, "主題": "說清楚需求", "題目": "寫給新生的說明，先告訴 AI 讀者沒修過這門課。", "答案": "是", "解析": "交代先備知識能幫助模型決定哪些概念要先解釋。", "文件": "D03", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Be clear and specific", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 12, "主題": "說清楚需求", "題目": "只要提示夠長，無關的背景也能讓答案更準確。", "答案": "否", "解析": "無關細節會模糊任務，長度不是清楚程度的指標。", "文件": "D03", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Be clear and specific", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 13, "主題": "說清楚需求", "題目": "請 AI「做得好一點」比指定檢查項目更清楚。", "答案": "否", "解析": "具體的檢查清單比「更好」更容易執行與驗收。", "文件": "D03", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Be clear and specific", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 14, "主題": "說清楚需求", "題目": "希望結果能貼進表格，可以先說明欄位名稱。", "答案": "是", "解析": "指定欄名能讓模型知道要如何組織輸出。", "文件": "D03", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Be clear and specific", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 15, "主題": "說清楚需求", "題目": "同一句「請摘要」加上使用目的，能幫助 AI 選擇重點。", "答案": "是", "解析": "給自己複習與給主管決策，摘要需要的重點可能不同。", "文件": "D03", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Be clear and specific", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 16, "主題": "追問與改寫", "題目": "第一版太難懂，唯一的做法是另開新對話。", "答案": "否", "解析": "可在原對話指出困難，請模型根據初稿調整。", "文件": "D04", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Iterative refinement / Requesting a different tone", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 17, "主題": "追問與改寫", "題目": "可以指出哪個詞太專業，請 AI 改成生活用語。", "答案": "是", "解析": "指出不懂的詞，比只說「太難」更具體。", "文件": "D04", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Iterative refinement / Requesting a different tone", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 18, "主題": "追問與改寫", "題目": "草稿太長時，可指定要保留的兩個重點再縮短。", "答案": "是", "解析": "指定保留內容能降低縮寫時刪掉重點的機會。", "文件": "D04", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Iterative refinement / Requesting a different tone", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 19, "主題": "追問與改寫", "題目": "把語氣改得更正式，就完成了事實查核。", "答案": "否", "解析": "文風可以改變，但內容是否正確仍須查證。", "文件": "D04", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Iterative refinement / Requesting a different tone", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 20, "主題": "追問與改寫", "題目": "要調整文風，只需要重送原問題，不必說明期望的語氣。", "答案": "否", "解析": "重送原問句可能換來不同文字，卻沒有交代希望的風格。", "文件": "D04", "來源": "OpenAI｜ChatGPT 提示方法", "位置": "Iterative refinement / Requesting a different tone", "網址": "https://help.openai.com/en/articles/10032626-prompt-engineering-best-practices-for-chatgpt"}, {"題號": 21, "主題": "範例與格式", "題目": "希望每筆資料有固定格式，可以先示範一筆。", "答案": "是", "解析": "範例可以直接示範欄位、順序和格式。", "文件": "D05", "來源": "Anthropic｜Claude 提示設計", "位置": "Use examples effectively", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 22, "主題": "範例與格式", "題目": "示範資料裡加入缺值情況，有助說明例外要怎麼處理。", "答案": "是", "解析": "例外範例能說明沒有資料時要留白或標示缺漏。", "文件": "D05", "來源": "Anthropic｜Claude 提示設計", "位置": "Use examples effectively", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 23, "主題": "範例與格式", "題目": "範例用的是小明，正式輸出就應該把所有名字都寫成小明。", "答案": "否", "解析": "範例中的名字是示意值，正式內容要以實際資料為準。", "文件": "D05", "來源": "Anthropic｜Claude 提示設計", "位置": "Use examples effectively", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 24, "主題": "範例與格式", "題目": "給一堆無關範例，比挑幾個符合需求的例子更能說明任務。", "答案": "否", "解析": "相關性比堆積範例更重要，無關案例容易混淆要求。", "文件": "D05", "來源": "Anthropic｜Claude 提示設計", "位置": "Use examples effectively", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 25, "主題": "範例與格式", "題目": "用標題分開「範例」與「待整理資料」有助於避免混用。", "答案": "是", "解析": "分區標示可以幫助模型區分模仿格式與實際處理的資料。", "文件": "D05", "來源": "Anthropic｜Claude 提示設計", "位置": "Use examples effectively", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 26, "主題": "指令與背景", "題目": "想要三欄表格，只寫「整理漂亮」就已指定欄數。", "答案": "否", "解析": "「漂亮」沒有指定欄位數，需要明說三欄及各欄內容。", "文件": "D06", "來源": "Anthropic｜Claude 提示設計", "位置": "Be clear and direct / Add context to improve performance", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 27, "主題": "指令與背景", "題目": "要求保留專有名詞時，可以解釋要跟原始表格比對。", "答案": "是", "解析": "說明用途有助模型知道為何不能任意改寫術語。", "文件": "D06", "來源": "Anthropic｜Claude 提示設計", "位置": "Be clear and direct / Add context to improve performance", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 28, "主題": "指令與背景", "題目": "有先後順序的任務，故意省略順序能減少誤會。", "答案": "否", "解析": "工作若有依賴關係，應清楚寫出先後順序。", "文件": "D06", "來源": "Anthropic｜Claude 提示設計", "位置": "Be clear and direct / Add context to improve performance", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 29, "主題": "指令與背景", "題目": "要求先檢查再修改，可以明列成兩個步驟。", "答案": "是", "解析": "明列步驟可以讓模型知道何時才開始修改。", "文件": "D06", "來源": "Anthropic｜Claude 提示設計", "位置": "Be clear and direct / Add context to improve performance", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 30, "主題": "指令與背景", "題目": "告訴 AI 文件要給誰讀，對它調整解釋方式沒有幫助。", "答案": "否", "解析": "讀者的背景會影響術語、語氣和解釋深度。", "文件": "D06", "來源": "Anthropic｜Claude 提示設計", "位置": "Be clear and direct / Add context to improve performance", "網址": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"}, {"題號": 31, "主題": "Agent 任務驗收", "題目": "程式能打開，就表示所有功能都已驗收。", "答案": "否", "解析": "程式啟動只是其中一項檢查，還要操作各項功能。", "文件": "D07", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Give Claude a check to run / Review against your spec", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 32, "主題": "Agent 任務驗收", "題目": "給定測試輸入和預期輸出，有助 Agent 自行找出差異。", "答案": "是", "解析": "明確的預期結果能讓工具比對實際輸出。", "文件": "D07", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Give Claude a check to run / Review against your spec", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 33, "主題": "Agent 任務驗收", "題目": "新增搜尋功能後，可以用不存在的詞測試空結果。", "答案": "是", "解析": "空結果是搜尋功能的一種合理情境，值得單獨測試。", "文件": "D07", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Give Claude a check to run / Review against your spec", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 34, "主題": "Agent 任務驗收", "題目": "看到「完成」兩個字就足以證明檔案符合要求。", "答案": "否", "解析": "完成訊息是陳述，驗收需查看檔案或執行測試。", "文件": "D07", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Give Claude a check to run / Review against your spec", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 35, "主題": "Agent 任務驗收", "題目": "一筆正常資料測試成功，就不用再測缺少欄位的資料。", "答案": "否", "解析": "正常案例沒有測到缺少欄位時的處理方式。", "文件": "D07", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Give Claude a check to run / Review against your spec", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 36, "主題": "Agent 權限與步驟", "題目": "只需要讀檔時，可以限制工具的寫入權限。", "答案": "是", "解析": "讀取與修改屬於不同操作，可依需求分開授權。", "文件": "D08", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Deterministic and non-deterministic instructions / Limit access with permission rules and the sandbox", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 37, "主題": "Agent 權限與步驟", "題目": "把「千萬不要修改」重複十遍就等同系統唯讀權限。", "答案": "否", "解析": "重複指令不會改變作業系統的檔案存取權限。", "文件": "D08", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Deterministic and non-deterministic instructions / Limit access with permission rules and the sandbox", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 38, "主題": "Agent 權限與步驟", "題目": "每次都要檢查格式的工作，可以設定自動檢查程序。", "答案": "是", "解析": "固定流程可以用程式執行，減少遺漏。", "文件": "D08", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Deterministic and non-deterministic instructions / Limit access with permission rules and the sandbox", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 39, "主題": "Agent 權限與步驟", "題目": "讓 Agent 能使用哪些工具，應依任務需要決定。", "答案": "是", "解析": "限制不需要的工具可以縮小誤操作範圍。", "文件": "D08", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Deterministic and non-deterministic instructions / Limit access with permission rules and the sandbox", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 40, "主題": "Agent 權限與步驟", "題目": "只在聊天中說「不要碰這個資料夾」，就已經更改系統權限。", "答案": "否", "解析": "文字請求不會直接把資料夾設為唯讀。", "文件": "D08", "來源": "Anthropic｜Claude Code 實作建議", "位置": "Deterministic and non-deterministic instructions / Limit access with permission rules and the sandbox", "網址": "https://code.claude.com/docs/en/best-practices"}, {"題號": 41, "主題": "Gemini 的來源", "題目": "相關連結可能只與回答中的一段有關。", "答案": "是", "解析": "來源可能只和某一句相關，需要逐項對照。", "文件": "D09", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Sources & related links in Gemini Apps", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 42, "主題": "Gemini 的來源", "題目": "Gemini 顯示的每個來源都一定是公開網頁。", "答案": "否", "解析": "來源也可能是上傳的檔案或已連結的工作區文件。", "文件": "D09", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Sources & related links in Gemini Apps", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 43, "主題": "Gemini 的來源", "題目": "自己上傳的文件也可能出現在相關來源裡。", "答案": "是", "解析": "上傳檔案中的內容也可能成為 Gemini 回答的依據。", "文件": "D09", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Sources & related links in Gemini Apps", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 44, "主題": "Gemini 的來源", "題目": "一則回答有三個連結，代表每句話都經過三次驗證。", "答案": "否", "解析": "多個連結可能各自只涵蓋局部內容。", "文件": "D09", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Sources & related links in Gemini Apps", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 45, "主題": "Gemini 的來源", "題目": "只要看到相同關鍵字，就表示來源支持整段結論。", "答案": "否", "解析": "關鍵字一致只能說明主題相關，還要看原文如何描述。", "文件": "D09", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Sources & related links in Gemini Apps", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 46, "主題": "引用與連結", "題目": "沒有來源按鈕，就證明這個回答是錯的。", "答案": "否", "解析": "沒有按鈕只表示這次未提供連結，無法直接判定真偽。", "文件": "D10", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Find sources / More info about sources & related links", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 47, "主題": "引用與連結", "題目": "想查證時，可以打開內文中的來源逐段對照。", "答案": "是", "解析": "開啟原文才能確認實際支持的範圍。", "文件": "D10", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Find sources / More info about sources & related links", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 48, "主題": "引用與連結", "題目": "程式碼只要是 AI 顯示的，就不必留意來源附的授權資訊。", "答案": "否", "解析": "程式碼來源可能附有授權條件，使用時應留意。", "文件": "D10", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Find sources / More info about sources & related links", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 49, "主題": "引用與連結", "題目": "沒有提供連結時，仍可另外查找可靠資料。", "答案": "是", "解析": "缺少連結時可以另找原始文件或可靠的交叉證據。", "文件": "D10", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Find sources / More info about sources & related links", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 50, "主題": "引用與連結", "題目": "查看程式碼來源時，有時也能看到開放原始碼授權資訊。", "答案": "是", "解析": "程式碼儲存庫引用有時會附上適用的授權資訊。", "文件": "D10", "來源": "Google｜Gemini 回覆的來源與相關連結", "位置": "Find sources / More info about sources & related links", "網址": "https://support.google.com/gemini/answer/14143489?hl=en"}, {"題號": 51, "主題": "偏見與查證", "題目": "電腦生成的內容天生中立，不受歷史資料影響。", "答案": "否", "解析": "歷史資料中的偏見可能反映在生成結果中。", "文件": "D11", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 1 頁，一、二", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 52, "主題": "偏見與查證", "題目": "介紹不同文化時，要看看是否遺漏當地人的觀點。", "答案": "是", "解析": "不同群體的資料有助於找出單一視角的盲點。", "文件": "D11", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 1 頁，一、二", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 53, "主題": "偏見與查證", "題目": "同一個模型連續回答三次，就等於查了三個獨立來源。", "答案": "否", "解析": "同一模型的多次回答可能來自相同資訊，並非獨立證據。", "文件": "D11", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 1 頁，一、二", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 54, "主題": "偏見與查證", "題目": "職業介紹反覆只呈現一種性別，值得檢查是否有刻板印象。", "答案": "是", "解析": "單一性別的反覆呈現可能強化刻板印象。", "文件": "D11", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 1 頁，一、二", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 55, "主題": "偏見與查證", "題目": "大部分例子都來自同一個地區，便足以代表全世界。", "答案": "否", "解析": "局部資料未必涵蓋其他地區的情況。", "文件": "D11", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 1 頁，一、二", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 56, "主題": "合成影音", "題目": "影片裡的聲音很像本人，仍可能是合成的。", "答案": "是", "解析": "合成技術也能模仿聲音，聽起來熟悉不足以證明身分。", "文件": "D12", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，三", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 57, "主題": "合成影音", "題目": "收到名人代言短片，可以先到本人官方管道查證。", "答案": "是", "解析": "原發布管道可以提供比轉傳片段更多的背景。", "文件": "D12", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，三", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 58, "主題": "合成影音", "題目": "只要嘴型對得上聲音，就能排除深偽影片。", "答案": "否", "解析": "同步的嘴型也是可以合成的影像特徵。", "文件": "D12", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，三", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 59, "主題": "合成影音", "題目": "懷疑同學被換臉，轉發全班讓大家投票是合適的查證方式。", "答案": "否", "解析": "大量轉傳可疑換臉內容可能傷害當事人與隱私。", "文件": "D12", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，三", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 60, "主題": "合成影音", "題目": "評估可疑影片時，也要考慮發布者想達成什麼目的。", "答案": "是", "解析": "發布動機可以協助辨識刻意誤導的可能性。", "文件": "D12", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，三", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 61, "主題": "個資與隱私", "題目": "示範整理表格時，用虛構名單能降低洩漏個資的風險。", "答案": "是", "解析": "練習格式通常不需要使用真人的聯絡資料。", "文件": "D13", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，四", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 62, "主題": "個資與隱私", "題目": "只要遮掉姓名，保留電話和地址就無法辨認本人。", "答案": "否", "解析": "電話與地址本身仍可能指向特定個人。", "文件": "D13", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，四", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 63, "主題": "個資與隱私", "題目": "使用聊天工具整理資料，輸入前不必檢查內容。", "答案": "否", "解析": "送出前應先查看是否含有敏感資訊。", "文件": "D13", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，四", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 64, "主題": "個資與隱私", "題目": "上傳截圖前，應留意角落是否顯示同學的帳號。", "答案": "是", "解析": "截圖邊角的帳號或通知也可能透露個人資訊。", "文件": "D13", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，四", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 65, "主題": "個資與隱私", "題目": "輸入資料前，應先了解服務如何處理這些內容。", "答案": "是", "解析": "服務的資料保存與使用方式會影響輸入風險。", "文件": "D13", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2 頁，四", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 66, "主題": "學習與誠信", "題目": "只要 AI 寫的是新句子，就可當作自己完成的心得繳交。", "答案": "否", "解析": "句子沒有抄到原文也不代表學生親自完成了心得。", "文件": "D14", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2–3 頁，五、六", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 67, "主題": "學習與誠信", "題目": "老師允許練習時，可以先試答再請 AI 給提示。", "答案": "是", "解析": "先嘗試再取得提示能保留自己的思考過程。", "文件": "D14", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2–3 頁，五、六", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 68, "主題": "學習與誠信", "題目": "註冊 AI 服務前要查看使用年齡和帳號條件。", "答案": "是", "解析": "不同服務對使用年齡與帳號可能有不同要求。", "文件": "D14", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2–3 頁，五、六", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 69, "主題": "學習與誠信", "題目": "同學都用某工具，就表示自己符合它的註冊條件。", "答案": "否", "解析": "他人的使用狀況不能代替自己的資格確認。", "文件": "D14", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2–3 頁，五、六", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 70, "主題": "學習與誠信", "題目": "允許 AI 協助找靈感等於允許整篇代寫。", "答案": "否", "解析": "發想和全文撰寫是不同的協助範圍。", "文件": "D14", "來源": "教育部｜中小學生成式 AI 注意事項 2.1（學生版）", "位置": "學生版第 2–3 頁，五、六", "網址": "https://pads.moe.edu.tw/download_file.php?file=_upload_7ee5f88fc2f0f50a72e9cddae30d2f7a.pdf&old=upload"}, {"題號": 71, "主題": "課程規範", "題目": "依臺大外文系指引，可否用 AI 要看當門課教師的決定。", "答案": "是", "解析": "該系指引將同意與否交由教師決定。", "文件": "D15", "來源": "臺大外文系｜學生使用生成式 AI 參考指引（2025.11.24）", "位置": "第 1 頁，第 1、2 點", "網址": "https://www.forex.ntu.edu.tw/wp-content/uploads/2025/11/DFLL-%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95-Oct.-131120_revised.pdf"}, {"題號": 72, "主題": "課程規範", "題目": "依臺大外文系指引，教師允許使用後就免除標註責任。", "答案": "否", "解析": "教師同意使用後，仍須交代使用範圍與出處。", "文件": "D15", "來源": "臺大外文系｜學生使用生成式 AI 參考指引（2025.11.24）", "位置": "第 1 頁，第 1、2 點", "網址": "https://www.forex.ntu.edu.tw/wp-content/uploads/2025/11/DFLL-%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95-Oct.-131120_revised.pdf"}, {"題號": 73, "主題": "課程規範", "題目": "依臺大外文系指引，註明哪些段落用了 AI 有助說明使用範圍。", "答案": "是", "解析": "標出段落可讓讀者辨認哪些部分有 AI 參與。", "文件": "D15", "來源": "臺大外文系｜學生使用生成式 AI 參考指引（2025.11.24）", "位置": "第 1 頁，第 1、2 點", "網址": "https://www.forex.ntu.edu.tw/wp-content/uploads/2025/11/DFLL-%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95-Oct.-131120_revised.pdf"}, {"題號": 74, "主題": "課程規範", "題目": "臺大外文系的課程規定能直接決定南臺每門課的作業要求。", "答案": "否", "解析": "該文件的制定者與適用對象是臺大外文系，不能據以認定他校規定。", "文件": "D15", "來源": "臺大外文系｜學生使用生成式 AI 參考指引（2025.11.24）", "位置": "第 1 頁，第 1、2 點", "網址": "https://www.forex.ntu.edu.tw/wp-content/uploads/2025/11/DFLL-%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95-Oct.-131120_revised.pdf"}, {"題號": 75, "主題": "課程規範", "題目": "依臺大外文系指引，只要列出工具名，就交代了使用動機及使用範圍。", "答案": "否", "解析": "工具名稱沒有說明為何使用及用在哪裡。", "文件": "D15", "來源": "臺大外文系｜學生使用生成式 AI 參考指引（2025.11.24）", "位置": "第 1 頁，第 1、2 點", "網址": "https://www.forex.ntu.edu.tw/wp-content/uploads/2025/11/DFLL-%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95-Oct.-131120_revised.pdf"}, {"題號": 76, "主題": "研究責任", "題目": "依臺大指引，AI 寫了一半草稿就應列為共同作者。", "答案": "否", "解析": "作者要能承擔責任，生成文字的比例不會讓 AI 取得作者資格。", "文件": "D16", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 1–2 頁，壹與貳第一、二點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 77, "主題": "研究責任", "題目": "依臺大研究指引，研究者採用了 AI 的分析，仍要對研究判斷負責。", "答案": "是", "解析": "採用建議是人的決定，研究者仍須負最終責任。", "文件": "D16", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 1–2 頁，壹與貳第一、二點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 78, "主題": "研究責任", "題目": "依臺大研究指引，利用 AI 協助翻譯後，研究者仍要確認意思有沒有改變。", "答案": "是", "解析": "翻譯也可能失真，研究者須確認原意。", "文件": "D16", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 1–2 頁，壹與貳第一、二點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 79, "主題": "研究責任", "題目": "依臺大研究指引，揭露使用 AI 後，內容出錯的責任就轉給模型。", "答案": "否", "解析": "揭露協助方式與負責核實內容是兩件事。", "文件": "D16", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 1–2 頁，壹與貳第一、二點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 80, "主題": "研究責任", "題目": "依臺大研究指引，原創貢獻和研究方法的選擇仍需要人的判斷。", "答案": "是", "解析": "AI 可以輔助研究，但方法與貢獻仍須研究者判斷。", "文件": "D16", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 1–2 頁，壹與貳第一、二點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 81, "主題": "揭露與紀錄", "題目": "依臺大研究指引，保存初稿與人工修改，有助解釋研究者做過哪些判斷。", "答案": "是", "解析": "初稿與修訂紀錄有助重建人如何調整輸出。", "文件": "D17", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第三、四點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 82, "主題": "揭露與紀錄", "題目": "依臺大指引，只寫「曾使用科技」就交代了工具與使用方式。", "答案": "否", "解析": "籠統說法沒有指出實際工具和介入程度。", "文件": "D17", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第三、四點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 83, "主題": "揭露與紀錄", "題目": "依臺大研究指引，研究紀錄可以分開說明資料分析及寫作時如何使用 AI。", "答案": "是", "解析": "分階段紀錄能呈現研究與寫作中不同的協助方式。", "文件": "D17", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第三、四點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 84, "主題": "揭露與紀錄", "題目": "依臺大研究指引，只要最後有改字，先前用 AI 建立分析方法就不用交代。", "答案": "否", "解析": "修改文字不會消除工具對研究方法的實際影響。", "文件": "D17", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第三、四點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 85, "主題": "揭露與紀錄", "題目": "依臺大研究指引，記下採用某段 AI 建議的理由，有助日後回查。", "答案": "是", "解析": "採用理由能讓日後的審閱者理解決策過程。", "文件": "D17", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第三、四點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 86, "主題": "研究資料保護", "題目": "依臺大研究指引，只要研究需要，就可以把未公開的完整訪談上傳到任意平台。", "答案": "否", "解析": "未公開訪談可能有保密限制，使用前要評估平台及資料風險。", "文件": "D18", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第五、六點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 87, "主題": "研究資料保護", "題目": "依臺大研究指引，分析前先刪除不必要的識別資訊，可降低風險。", "答案": "是", "解析": "減少不必要的資料可降低個人被辨識的機會。", "文件": "D18", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第五、六點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 88, "主題": "研究資料保護", "題目": "依臺大研究指引，工具說不會外洩，就不需要評估研究資料的性質。", "答案": "否", "解析": "服務宣稱不能代替對資料敏感性和使用條件的評估。", "文件": "D18", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第五、六點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 89, "主題": "研究資料保護", "題目": "依臺大研究指引，使用 AI 生成的研究圖表時，應回查原始數據。", "答案": "是", "解析": "圖表可能標錯比例或數值，需比對原始數據。", "文件": "D18", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第五、六點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 90, "主題": "研究資料保護", "題目": "依臺大研究指引，審查中的保密文件只用來翻譯，就可以任意上傳。", "答案": "否", "解析": "用途是翻譯也不會解除審查資料的保密要求。", "文件": "D18", "來源": "臺大｜生成式 AI 使用與研究誠信指引（115 年 6 月）", "位置": "第 2 頁，貳第五、六點", "網址": "https://ori.ntu.edu.tw/news/download/fileSn/59"}, {"題號": 91, "主題": "公務決策", "題目": "依這份行政院指引，承辦人仍須對風險作最後判斷。", "答案": "是", "解析": "行政院指引第二點把最終判斷留給承辦人。", "文件": "D19", "來源": "行政院｜所屬機關使用生成式 AI 參考指引（南臺網站存放）", "位置": "第 2 頁，第二至六點", "網址": "https://pims.stust.edu.tw/Sysid/pims/edulaw/%E8%A1%8C%E6%94%BF%E9%99%A2%E5%8F%8A%E6%89%80%E5%B1%AC%E6%A9%9F%E9%97%9C(%E6%A7%8B)%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95%E7%B8%BD%E8%AA%AA%E6%98%8E%E5%8F%8A%E8%A6%8F%E5%AE%9A.pdf"}, {"題號": 92, "主題": "公務決策", "題目": "依行政院指引，只要工作量大，承辦人就能直接用未核實的 AI 回覆作唯一決策依據。", "答案": "否", "解析": "第五點沒有因工作量大就免除核實義務。", "文件": "D19", "來源": "行政院｜所屬機關使用生成式 AI 參考指引（南臺網站存放）", "位置": "第 2 頁，第二至六點", "網址": "https://pims.stust.edu.tw/Sysid/pims/edulaw/%E8%A1%8C%E6%94%BF%E9%99%A2%E5%8F%8A%E6%89%80%E5%B1%AC%E6%A9%9F%E9%97%9C(%E6%A7%8B)%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95%E7%B8%BD%E8%AA%AA%E6%98%8E%E5%8F%8A%E8%A6%8F%E5%AE%9A.pdf"}, {"題號": 93, "主題": "公務決策", "題目": "依行政院指引，這份指引允許用生成式 AI 代寫機密文書再人工簽名。", "答案": "否", "解析": "第三點明定機密文書須由承辦人親自撰寫。", "文件": "D19", "來源": "行政院｜所屬機關使用生成式 AI 參考指引（南臺網站存放）", "位置": "第 2 頁，第二至六點", "網址": "https://pims.stust.edu.tw/Sysid/pims/edulaw/%E8%A1%8C%E6%94%BF%E9%99%A2%E5%8F%8A%E6%89%80%E5%B1%AC%E6%A9%9F%E9%97%9C(%E6%A7%8B)%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95%E7%B8%BD%E8%AA%AA%E6%98%8E%E5%8F%8A%E8%A6%8F%E5%AE%9A.pdf"}, {"題號": 94, "主題": "公務決策", "題目": "依行政院指引，機關使用生成式 AI 輔助服務時應適當揭露。", "答案": "是", "解析": "第六點要求業務或服務使用 AI 輔助時適當揭露。", "文件": "D19", "來源": "行政院｜所屬機關使用生成式 AI 參考指引（南臺網站存放）", "位置": "第 2 頁，第二至六點", "網址": "https://pims.stust.edu.tw/Sysid/pims/edulaw/%E8%A1%8C%E6%94%BF%E9%99%A2%E5%8F%8A%E6%89%80%E5%B1%AC%E6%A9%9F%E9%97%9C(%E6%A7%8B)%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95%E7%B8%BD%E8%AA%AA%E6%98%8E%E5%8F%8A%E8%A6%8F%E5%AE%9A.pdf"}, {"題號": 95, "主題": "公務決策", "題目": "依行政院指引，承辦人只要取得兩個模型相同的答案，就完成了專業判斷。", "答案": "否", "解析": "兩個模型仍可能犯同樣的錯，不能代替承辦人判斷。", "文件": "D19", "來源": "行政院｜所屬機關使用生成式 AI 參考指引（南臺網站存放）", "位置": "第 2 頁，第二至六點", "網址": "https://pims.stust.edu.tw/Sysid/pims/edulaw/%E8%A1%8C%E6%94%BF%E9%99%A2%E5%8F%8A%E6%89%80%E5%B1%AC%E6%A9%9F%E9%97%9C(%E6%A7%8B)%E4%BD%BF%E7%94%A8%E7%94%9F%E6%88%90%E5%BC%8FAI%E5%8F%83%E8%80%83%E6%8C%87%E5%BC%95%E7%B8%BD%E8%AA%AA%E6%98%8E%E5%8F%8A%E8%A6%8F%E5%AE%9A.pdf"}, {"題號": 96, "主題": "誰發布的指引", "題目": "就南臺轉知行政院指引的公告而言，看到網址是南臺科大，就能認定附件由南臺自行制定。", "答案": "否", "解析": "網站可以代為刊登，該公告明示為轉知。", "文件": "D20", "來源": "南臺科大｜資安宣導轉知行政院指引", "位置": "公告標題與內文首段", "網址": "https://news.stust.edu.tw/id/95173"}, {"題號": 97, "主題": "誰發布的指引", "題目": "就南臺轉知行政院指引的公告而言，查文件時，應把轉知單位和原制定機關分開記錄。", "答案": "是", "解析": "記錄兩個角色有助讀者追查制定依據與適用範圍。", "文件": "D20", "來源": "南臺科大｜資安宣導轉知行政院指引", "位置": "公告標題與內文首段", "網址": "https://news.stust.edu.tw/id/95173"}, {"題號": 98, "主題": "誰發布的指引", "題目": "就南臺轉知行政院指引的公告而言，只讀這則公告，無法得知個別老師是否允許用 AI 寫作業。", "答案": "是", "解析": "這則公告未列出各門課的作業授權方式。", "文件": "D20", "來源": "南臺科大｜資安宣導轉知行政院指引", "位置": "公告標題與內文首段", "網址": "https://news.stust.edu.tw/id/95173"}, {"題號": 99, "主題": "誰發布的指引", "題目": "就南臺轉知行政院指引的公告而言，這則轉知公告本身就證明南臺所有課程都禁止使用 AI。", "答案": "否", "解析": "轉知行政院文件不能證明全校各課均禁止使用。", "文件": "D20", "來源": "南臺科大｜資安宣導轉知行政院指引", "位置": "公告標題與內文首段", "網址": "https://news.stust.edu.tw/id/95173"}, {"題號": 100, "主題": "誰發布的指引", "題目": "就南臺轉知行政院指引的公告而言，要判斷某門課能否用 AI，還需要查看該課的要求。", "答案": "是", "解析": "個別課程的作業要求須回到課綱或教師說明核對。", "文件": "D20", "來源": "南臺科大｜資安宣導轉知行政院指引", "位置": "公告標題與內文首段", "網址": "https://news.stust.edu.tw/id/95173"}];
+const BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
+
+// Populate topics
+const uniqueTopics = [...new Set(ALL_QUESTIONS.map(q => q['主題']).filter(Boolean))];
+['soloTopic', 'multiTopic'].forEach(id => {
+  const sel = document.getElementById(id);
+  uniqueTopics.forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t;
+    opt.textContent = `${t} (${ALL_QUESTIONS.filter(q => q['主題'] === t).length} 題)`;
+    sel.appendChild(opt);
+  });
+});
+
+// URL params
+const params = new URLSearchParams(window.location.search);
+if (params.get('room')) {
+  document.getElementById('roomInput').value = params.get('room');
+  selectMode(params.get('role') === 'watch' ? 'watch' : 'multi');
+}
+
+let mode = 'solo'; // 'solo' | 'multi' | 'watch'
+let client = null;
+let isConnected = false;
+let roomId = 'AI2026';
+let myId = 'u_' + Math.random().toString(36).slice(2, 9);
+let myName = '玩家1';
+let isHost = false;
+
+// Solo state
+let soloList = [];
+let soloIdx = 0;
+let soloScore = 0;
+let soloCorrect = 0;
+let soloWrong = 0;
+let soloTimeout = 0;
+let soloLimit = 10;
+let soloAnswered = false;
+let timerId = null;
+let qStartAt = 0;
+
+// Multi state (synced via MQTT retained state)
+let multiState = {
+  phase: 'waiting', // 'waiting' | 'playing' | 'ended'
+  round: 0,
+  question: null,
+  timeLimit: 15,
+  startTs: 0,
+  winnerId: null,
+  winnerName: null,
+  winnerTimeMs: null,
+  timeoutProcessed: false,
+  players: {} // id -> { name, score, lastStatus, lastTimeMs, answeredRound, wrongRound }
+};
+let multiTimeoutSentForRound = -1;
+let multiMyWrongInRound = -1;
+let multiDeck = [];
+
+function topicState(r) { return `/AIQUIZ/4B330023/${r}/state`; }
+function topicAction(r) { return `/AIQUIZ/4B330023/${r}/action`; }
+
+function selectMode(m) {
+  mode = m;
+  document.getElementById('modeSolo').classList.toggle('active', m === 'solo');
+  document.getElementById('modeMulti').classList.toggle('active', m === 'multi');
+  document.getElementById('modeWatch').classList.toggle('active', m === 'watch');
+  document.getElementById('soloConfig').classList.toggle('hidden', m !== 'solo');
+  document.getElementById('multiConfig').classList.toggle('hidden', m === 'solo');
+  document.getElementById('nameGroup').classList.toggle('hidden', m === 'watch');
+  document.getElementById('hostConfigRow').classList.toggle('hidden', m === 'watch');
+  document.getElementById('isHostWrap').classList.toggle('hidden', m === 'watch');
+}
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/* ================= SOLO MODE ================= */
+function startSolo() {
+  mode = 'solo';
+  const topic = document.getElementById('soloTopic').value;
+  const countVal = document.getElementById('soloCount').value;
+  soloLimit = Math.max(3, Math.min(60, Number(document.getElementById('soloTime').value) || 10));
+  let pool = topic === 'ALL' ? ALL_QUESTIONS : ALL_QUESTIONS.filter(q => q['主題'] === topic);
+  pool = shuffle(pool);
+  soloList = countVal === 'ALL' ? pool : pool.slice(0, Number(countVal));
+  soloIdx = 0; soloScore = 0; soloCorrect = 0; soloWrong = 0; soloTimeout = 0;
+
+  document.getElementById('lobbyScreen').classList.add('hidden');
+  document.getElementById('gameScreen').classList.remove('hidden');
+  document.getElementById('roomBadge').textContent = '個人限時模式';
+  document.getElementById('roleBadge').textContent = '';
+  document.getElementById('connDot').classList.add('on');
+  document.getElementById('copyLinkBtn').classList.add('hidden');
+  document.getElementById('hostBar').classList.add('hidden');
+  document.getElementById('tfButtons').classList.remove('hidden');
+  document.getElementById('leaderboardCard').classList.add('hidden');
+  document.getElementById('gameLayout').style.gridTemplateColumns = '1fr';
+  document.getElementById('shortcutHint').classList.remove('hidden');
+
+  showSoloQuestion();
+}
+
+function showSoloQuestion() {
+  soloAnswered = false;
+  const q = soloList[soloIdx];
+  document.getElementById('qProgress').textContent = `第 ${soloIdx + 1} / ${soloList.length} 題`;
+  document.getElementById('myScoreDisp').textContent = `我的分數：${soloScore}`;
+  document.getElementById('qTopic').textContent = `#${q['題號']} ｜ ${q['主題']}`;
+  document.getElementById('qText').textContent = q['題目'];
+  document.getElementById('btnTrue').disabled = false;
+  document.getElementById('btnFalse').disabled = false;
+  document.getElementById('feedbackBox').style.display = 'none';
+  document.getElementById('soloNextBtn').classList.add('hidden');
+
+  qStartAt = Date.now();
+  clearInterval(timerId);
+  timerId = setInterval(() => {
+    const elapsed = (Date.now() - qStartAt) / 1000;
+    const left = Math.max(0, soloLimit - elapsed);
+    const pct = (left / soloLimit) * 100;
+    const bar = document.getElementById('timerBar');
+    bar.style.width = `${pct}%`;
+    bar.style.background = pct > 50 ? 'var(--ok)' : (pct > 25 ? 'var(--warn)' : 'var(--bad)');
+    document.getElementById('timerText').textContent = `剩餘 ${left.toFixed(1)} 秒`;
+    if (left <= 0) {
+      clearInterval(timerId);
+      handleSoloTimeout();
+    }
+  }, 100);
+}
+
+function handleSoloTimeout() {
+  if (soloAnswered) return;
+  soloAnswered = true;
+  soloScore -= 1; soloTimeout += 1;
+  document.getElementById('btnTrue').disabled = true;
+  document.getElementById('btnFalse').disabled = true;
+  const q = soloList[soloIdx];
+  showFeedback('warn', `⏰ 時間到未答！（-1 分）正解：${q['答案']}｜1.5 秒後自動下一題`, q);
+  document.getElementById('myScoreDisp').textContent = `我的分數：${soloScore}`;
+  const nb = document.getElementById('soloNextBtn');
+  nb.textContent = soloIdx === soloList.length - 1 ? '立即查看總結' : '立即下一題 ➜';
+  nb.classList.remove('hidden');
+  clearTimeout(window.soloAutoTimer);
+  window.soloAutoTimer = setTimeout(() => { soloNext(); }, 1500);
+}
+
+function soloAnswer(choice) {
+  if (soloAnswered) return;
+  soloAnswered = true;
+  clearInterval(timerId);
+  const usedSec = ((Date.now() - qStartAt) / 1000).toFixed(2);
+  document.getElementById('btnTrue').disabled = true;
+  document.getElementById('btnFalse').disabled = true;
+  const q = soloList[soloIdx];
+  if (choice === q['答案']) {
+    soloScore += 1; soloCorrect += 1;
+    showFeedback('ok', `✅ 答對了！（+1 分，耗時 ${usedSec} 秒）正解：${q['答案']}｜1.5 秒後自動下一題`, q);
+  } else {
+    soloScore -= 1; soloWrong += 1;
+    showFeedback('bad', `❌ 答錯了！（-1 分）你選：${choice} ｜ 正解：${q['答案']}｜1.5 秒後自動下一題`, q);
+  }
+  document.getElementById('myScoreDisp').textContent = `我的分數：${soloScore}`;
+  const nb = document.getElementById('soloNextBtn');
+  nb.textContent = soloIdx === soloList.length - 1 ? '立即查看總結' : '立即下一題 ➜';
+  nb.classList.remove('hidden');
+  clearTimeout(window.soloAutoTimer);
+  window.soloAutoTimer = setTimeout(() => { soloNext(); }, 1500);
+}
+
+function soloNext() {
+  clearTimeout(window.soloAutoTimer);
+  if (soloIdx < soloList.length - 1) {
+    soloIdx++;
+    showSoloQuestion();
+  } else {
+    document.getElementById('qProgress').textContent = '個人練習結束';
+    document.getElementById('qTopic').textContent = '結算';
+    document.getElementById('qText').innerHTML = `最終得分：<span style="color:var(--accent)">${soloScore} 分</span><br><span style="font-size:14px;color:var(--muted)">答對 ${soloCorrect}｜答錯 ${soloWrong}｜逾時 ${soloTimeout}</span>`;
+    document.getElementById('btnTrue').disabled = true;
+    document.getElementById('btnFalse').disabled = true;
+    document.getElementById('feedbackBox').style.display = 'none';
+    document.getElementById('soloNextBtn').classList.add('hidden');
+  }
+}
+
+/* ================= MULTIPLAYER & WATCH MODE ================= */
+function enterRoom() {
+  roomId = document.getElementById('roomInput').value.trim() || 'AI2026';
+  myName = (document.getElementById('nameInput').value.trim() || '玩家').slice(0, 14);
+  isHost = (mode === 'multi') && document.getElementById('isHostCheck').checked;
+
+  document.getElementById('lobbyScreen').classList.add('hidden');
+  document.getElementById('gameScreen').classList.remove('hidden');
+  document.getElementById('roomBadge').textContent = `房號：${roomId}`;
+  document.getElementById('roleBadge').textContent = mode === 'watch' ? '👀 觀戰者' : (isHost ? `👑 房主（${myName}）` : `⚔️ 玩家（${myName}）`);
+  document.getElementById('copyLinkBtn').classList.remove('hidden');
+  document.getElementById('hostBar').classList.toggle('hidden', !isHost);
+  document.getElementById('tfButtons').classList.toggle('hidden', mode === 'watch');
+  document.getElementById('leaderboardCard').classList.remove('hidden');
+  document.getElementById('gameLayout').style.gridTemplateColumns = '';
+  document.getElementById('soloNextBtn').classList.add('hidden');
+  document.getElementById('shortcutHint').classList.toggle('hidden', mode === 'watch');
+
+  connectMQTT();
+}
+
+function connectMQTT() {
+  if (client) { try { client.end(true); } catch (e) {} }
+  document.getElementById('connDot').classList.remove('on');
+  client = mqtt.connect(BROKER_URL);
+
+  client.on('connect', () => {
+    isConnected = true;
+    document.getElementById('connDot').classList.add('on');
+    client.subscribe(topicState(roomId));
+    client.subscribe(topicAction(roomId));
+
+    if (mode === 'multi') {
+      sendAction({ type: 'JOIN', id: myId, name: myName });
+    }
+  });
+
+  client.on('message', (topic, msg) => {
+    let data;
+    try { data = JSON.parse(msg.toString()); } catch (e) { return; }
+    if (topic === topicState(roomId)) {
+      multiState = data;
+      renderMultiUI();
+    } else if (topic === topicAction(roomId) && isHost) {
+      handleHostAction(data);
+    }
+  });
+}
+
+function sendAction(payload) {
+  if (!isConnected) return;
+  if (isHost) {
+    handleHostAction(payload);
+  } else {
+    client.publish(topicAction(roomId), JSON.stringify(payload), { qos: 1 });
+  }
+}
+
+function publishState() {
+  if (!isConnected || !isHost) return;
+  client.publish(topicState(roomId), JSON.stringify(multiState), { retain: true, qos: 1 });
+  renderMultiUI();
+}
+
+function handleHostAction(act) {
+  if (act.type === 'JOIN') {
+    if (!multiState.players[act.id]) {
+      multiState.players[act.id] = {
+        name: act.name, score: 0, lastStatus: '已加入', lastTimeMs: null, wrongRound: -1
+      };
+    } else {
+      multiState.players[act.id].name = act.name;
+    }
+    publishState();
+  } else if (act.type === 'ANSWER') {
+    if (multiState.phase !== 'playing' || act.round !== multiState.round) return;
+    const p = multiState.players[act.id];
+    if (!p) return;
+    if (p.wrongRound === multiState.round) return; // 本題已答錯鎖定或已結算
+
+    const q = multiState.question;
+    if (act.choice === q['答案']) {
+      // 第一位答對者得分，本題立即結束（比伺服器收到時間 + 反應時間）
+      p.score += 1;
+      p.lastStatus = '✅ 搶答成功 +1';
+      p.lastTimeMs = act.elapsedMs;
+      multiState.phase = 'ended';
+      multiState.winnerId = act.id;
+      multiState.winnerName = p.name;
+      multiState.winnerTimeMs = act.elapsedMs;
+      publishState();
+    } else {
+      // 答錯 -1 分，本題繼續讓其他人搶答
+      p.score -= 1;
+      p.lastStatus = '❌ 答錯 -1';
+      p.lastTimeMs = act.elapsedMs;
+      p.wrongRound = multiState.round;
+      publishState();
+    }
+  } else if (act.type === 'TIMEOUT') {
+    if (multiState.phase !== 'playing' || act.round !== multiState.round || multiState.timeoutProcessed) return;
+    multiState.timeoutProcessed = true;
+    // 所有尚未答對且未在本題答錯扣過分的玩家，時間到未答 -1 分
+    Object.keys(multiState.players).forEach(pid => {
+      const p = multiState.players[pid];
+      if (p.wrongRound !== multiState.round) {
+        p.score -= 1;
+        p.lastStatus = '⏰ 逾時 -1';
+      }
+    });
+    multiState.phase = 'ended';
+    multiState.winnerId = null;
+    multiState.winnerName = null;
+    publishState();
+  }
+}
+
+function hostNextQuestion() {
+  if (!isHost || !isConnected) return;
+  const topic = document.getElementById('multiTopic').value;
+  if (multiDeck.length === 0) {
+    const pool = topic === 'ALL' ? ALL_QUESTIONS : ALL_QUESTIONS.filter(q => q['主題'] === topic);
+    multiDeck = shuffle(pool);
+  }
+  const q = multiDeck.pop();
+  const limit = Math.max(0, Math.min(60, Number(document.getElementById('multiTime').value) || 0));
+
+  multiState.phase = 'playing';
+  multiState.round += 1;
+  multiState.question = q;
+  multiState.timeLimit = limit;
+  multiState.startTs = Date.now();
+  multiState.winnerId = null;
+  multiState.winnerName = null;
+  multiState.winnerTimeMs = null;
+  multiState.timeoutProcessed = false;
+  Object.keys(multiState.players).forEach(pid => {
+    multiState.players[pid].lastStatus = '作答中...';
+    multiState.players[pid].lastTimeMs = null;
+  });
+  publishState();
+}
+
+function hostResetRoom() {
+  if (!isHost || !isConnected) return;
+  multiState = {
+    phase: 'waiting', round: 0, question: null, timeLimit: 15, startTs: 0,
+    winnerId: null, winnerName: null, winnerTimeMs: null, timeoutProcessed: false,
+    players: {}
+  };
+  multiState.players[myId] = { name: myName, score: 0, lastStatus: '已重置', lastTimeMs: null, wrongRound: -1 };
+  publishState();
+}
+
+function renderMultiUI() {
+  const st = multiState;
+  const q = st.question;
+  const me = st.players[myId];
+  document.getElementById('myScoreDisp').textContent = mode === 'watch' ? '觀戰模式' : `我的分數：${me ? me.score : 0}`;
+  document.getElementById('qProgress').textContent = st.round > 0 ? `第 ${st.round} 題` : '等待開局';
+
+  // Render Leaderboard sorted by score desc, then fastest timeMs asc
+  const list = Object.entries(st.players).map(([id, p]) => ({ id, ...p }));
+  list.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return (a.lastTimeMs || 999999) - (b.lastTimeMs || 999999);
+  });
+  document.getElementById('playerCountDisp').textContent = `${list.length} 人`;
+  const lb = document.getElementById('lbList');
+  if (list.length === 0) {
+    lb.innerHTML = '<div style="color:var(--muted);font-size:13px;text-align:center;padding:16px 0;">尚無玩家加入</div>';
+  } else {
+    lb.innerHTML = list.map((p, i) => `
+      <div class="lb-item ${p.id === myId ? 'me' : ''}">
+        <div class="lb-rank">${i === 0 ? '🥇' : (i === 1 ? '🥈' : (i === 2 ? '🥉' : i + 1))}</div>
+        <div class="lb-name">${p.name}</div>
+        <div class="lb-status">${p.lastStatus || ''}</div>
+        <div>
+          <div class="lb-score">${p.score} 分</div>
+          ${p.lastTimeMs != null ? `<div class="lb-speed">${(p.lastTimeMs / 1000).toFixed(2)} 秒</div>` : ''}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  clearInterval(timerId);
+  const btnT = document.getElementById('btnTrue');
+  const btnF = document.getElementById('btnFalse');
+
+  if (!q || st.phase === 'waiting') {
+    document.getElementById('qTopic').textContent = '大廳';
+    document.getElementById('qText').textContent = '等待房主按下「開始 / 下一題」...';
+    document.getElementById('timerText').textContent = '等待出題';
+    document.getElementById('timerBar').style.width = '100%';
+    document.getElementById('feedbackBox').style.display = 'none';
+    btnT.disabled = true; btnF.disabled = true;
+    return;
+  }
+
+  document.getElementById('qTopic').textContent = `#${q['題號']} ｜ ${q['主題']}`;
+  document.getElementById('qText').textContent = q['題目'];
+
+  if (st.phase === 'playing') {
+    const locked = (mode === 'watch') || (me && me.wrongRound === st.round);
+    btnT.disabled = locked; btnF.disabled = locked;
+    if (me && me.wrongRound === st.round) {
+      showFeedback('bad', '❌ 你這題答錯了（-1 分），等待其他玩家繼續搶答...', null);
+    } else {
+      document.getElementById('feedbackBox').style.display = 'none';
+    }
+
+    if (st.timeLimit > 0) {
+      timerId = setInterval(() => {
+        const elapsed = (Date.now() - st.startTs) / 1000;
+        const left = Math.max(0, st.timeLimit - elapsed);
+        const pct = (left / st.timeLimit) * 100;
+        const bar = document.getElementById('timerBar');
+        bar.style.width = `${pct}%`;
+        bar.style.background = pct > 50 ? 'var(--ok)' : (pct > 25 ? 'var(--warn)' : 'var(--bad)');
+        document.getElementById('timerText').textContent = `剩餘 ${left.toFixed(1)} 秒`;
+        if (left <= 0) {
+          clearInterval(timerId);
+          if (isHost && multiTimeoutSentForRound !== st.round) {
+            multiTimeoutSentForRound = st.round;
+            sendAction({ type: 'TIMEOUT', round: st.round });
+          }
+        }
+      }, 100);
+    } else {
+      document.getElementById('timerBar').style.width = '100%';
+      document.getElementById('timerBar').style.background = 'var(--accent)';
+      document.getElementById('timerText').textContent = '搶答不限時';
+    }
+  } else if (st.phase === 'ended') {
+    btnT.disabled = true; btnF.disabled = true;
+    document.getElementById('timerBar').style.width = '0%';
+    if (st.winnerName) {
+      const sec = st.winnerTimeMs ? `（${(st.winnerTimeMs / 1000).toFixed(2)} 秒）` : '';
+      showFeedback('ok', `🏆 本題由「${st.winnerName}」最快答對 +1 分${sec}！正解：${q['答案']}`, q);
+    } else {
+      showFeedback('warn', `⏰ 時間到！無人答對，未作答者 -1 分。正解：${q['答案']}`, q);
+    }
+  }
+}
+
+function submitAnswer(choice) {
+  if (mode === 'solo') {
+    soloAnswer(choice);
+    return;
+  }
+  if (mode !== 'multi' || multiState.phase !== 'playing') return;
+  const elapsedMs = Math.max(10, Date.now() - multiState.startTs);
+  sendAction({ type: 'ANSWER', id: myId, round: multiState.round, choice, elapsedMs });
+}
+
+function showFeedback(type, titleText, q) {
+  const fb = document.getElementById('feedbackBox');
+  fb.className = `feedback ${type}`;
+  let html = `<div style="font-weight:bold;">${titleText}</div>`;
+  if (q && q['解析']) html += `<div style="margin-top:5px;color:#e2e8f0;">解析：${q['解析']}</div>`;
+  if (q && q['來源']) html += `<div style="margin-top:4px;font-size:12px;color:var(--muted);">來源：${q['來源']}</div>`;
+  fb.innerHTML = html;
+  fb.style.display = 'block';
+}
+
+function copyInviteLink() {
+  const base = window.location.href.split('?')[0];
+  const url = `${base}?room=${encodeURIComponent(roomId)}`;
+  const watchUrl = `${base}?room=${encodeURIComponent(roomId)}&role=watch`;
+  const text = `對戰連結：${url}
+觀戰連結：${watchUrl}`;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(url).then(() => alert(`已複製對戰連結！
+
+${text}`));
+  } else {
+    prompt('請複製對戰連結：', url);
+  }
+}
+
+function backToLobby() {
+  clearInterval(timerId);
+  clearTimeout(window.soloAutoTimer);
+  if (client) { try { client.end(true); } catch (e) {} client = null; }
+  document.getElementById('gameScreen').classList.add('hidden');
+  document.getElementById('lobbyScreen').classList.remove('hidden');
+}
+
+document.addEventListener('keydown', (e) => {
+  const visible = !document.getElementById('gameScreen').classList.contains('hidden');
+  if (!visible || mode === 'watch') return;
+  if (e.key === 'o' || e.key === 'O' || e.key === 'ArrowLeft') submitAnswer('是');
+  if (e.key === 'x' || e.key === 'X' || e.key === 'ArrowRight') submitAnswer('否');
+  if (mode === 'solo' && soloAnswered && (e.key === ' ' || e.key === 'Enter')) {
+    e.preventDefault();
+    soloNext();
+  }
+});
+</script>
+</body>
+</html>
