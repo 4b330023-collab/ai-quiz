@@ -354,6 +354,11 @@
           <img id="qrWatchImg" src="" alt="觀戰 QR Code" style="width:160px; height:160px; border-radius:10px; background:#fff; padding:6px;">
           <div id="qrWatchUrl" style="font-size:11px; color:var(--muted); margin-top:4px; word-break:break-all; max-width:200px;"></div>
         </div>
+        <div>
+          <div style="font-weight:bold; color:#c084fc; margin-bottom:8px;">👑 房主掃碼控場</div>
+          <img id="qrHostImg" src="" alt="房主 QR Code" style="width:160px; height:160px; border-radius:10px; background:#fff; padding:6px;">
+          <div id="qrHostUrl" style="font-size:11px; color:var(--muted); margin-top:4px; word-break:break-all; max-width:200px;"></div>
+        </div>
       </div>
     </div>
 
@@ -414,7 +419,15 @@ const uniqueTopics = [...new Set(ALL_QUESTIONS.map(q => q['主題']).filter(Bool
 const params = new URLSearchParams(window.location.search);
 if (params.get('room')) {
   document.getElementById('roomInput').value = params.get('room');
-  selectMode(params.get('role') === 'watch' ? 'watch' : 'multi');
+  const rParam = params.get('role');
+  if (rParam === 'watch') {
+    selectMode('watch');
+  } else if (rParam === 'host') {
+    selectMode('multi');
+    document.getElementById('isHostCheck').checked = true;
+  } else {
+    selectMode('multi');
+  }
 }
 
 let mode = 'solo'; // 'solo' | 'multi' | 'watch'
@@ -857,14 +870,20 @@ function updateQRCodes() {
   const base = window.location.href.split('?')[0];
   const playerUrl = `${base}?room=${encodeURIComponent(r)}`;
   const watchUrl = `${base}?room=${encodeURIComponent(r)}&role=watch`;
+  const hostUrl = `${base}?room=${encodeURIComponent(r)}&role=host`;
 
   const pImg = document.getElementById('qrPlayerImg');
   const wImg = document.getElementById('qrWatchImg');
+  const hImg = document.getElementById('qrHostImg');
   if (pImg && wImg) {
     pImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(playerUrl)}`;
     wImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(watchUrl)}`;
     document.getElementById('qrPlayerUrl').textContent = playerUrl;
     document.getElementById('qrWatchUrl').textContent = watchUrl;
+  }
+  if (hImg) {
+    hImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(hostUrl)}`;
+    document.getElementById('qrHostUrl').textContent = hostUrl;
   }
 }
 
@@ -874,8 +893,10 @@ function copyInviteLink() {
   const base = window.location.href.split('?')[0];
   const url = `${base}?room=${encodeURIComponent(roomId)}`;
   const watchUrl = `${base}?room=${encodeURIComponent(roomId)}&role=watch`;
+  const hostUrl = `${base}?room=${encodeURIComponent(roomId)}&role=host`;
   const text = `對戰連結：${url}
-觀戰連結：${watchUrl}`;
+觀戰連結：${watchUrl}
+房主連結：${hostUrl}`;
   if (navigator.clipboard) {
     navigator.clipboard.writeText(url).then(() => alert(`已複製對戰連結！
 
