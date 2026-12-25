@@ -309,7 +309,7 @@
       <div class="form-group" id="isHostWrap">
         <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--text);">
           <input type="checkbox" id="isHostCheck" style="width:auto;">
-          我是本房房主（負責按「開始下一題」出題）
+          我是本房房主（只負責控場出題，不參與作答）
         </label>
       </div>
       <button class="btn btn-primary" onclick="enterRoom()">🚪 進入房間</button>
@@ -616,11 +616,11 @@ function enterRoom() {
   document.getElementById('hostBar').classList.toggle('hidden', !isHost);
   document.getElementById('qrPanel').classList.toggle('hidden', !isHost);
   updateQRCodes();
-  document.getElementById('tfButtons').classList.toggle('hidden', mode === 'watch');
+  document.getElementById('tfButtons').classList.toggle('hidden', mode === 'watch' || isHost);
   document.getElementById('leaderboardCard').classList.remove('hidden');
   document.getElementById('gameLayout').style.gridTemplateColumns = '';
   document.getElementById('soloNextBtn').classList.add('hidden');
-  document.getElementById('shortcutHint').classList.toggle('hidden', mode === 'watch');
+  document.getElementById('shortcutHint').classList.toggle('hidden', mode === 'watch' || isHost);
 
   connectMQTT();
 }
@@ -636,7 +636,7 @@ function connectMQTT() {
     client.subscribe(topicState(roomId));
     client.subscribe(topicAction(roomId));
 
-    if (mode === 'multi') {
+    if (mode === 'multi' && !isHost) {
       sendAction({ type: 'JOIN', id: myId, name: myName });
     }
   });
@@ -751,7 +751,6 @@ function hostResetRoom() {
     winnerId: null, winnerName: null, winnerTimeMs: null, timeoutProcessed: false,
     players: {}
   };
-  multiState.players[myId] = { name: myName, score: 0, lastStatus: '已重置', lastTimeMs: null, wrongRound: -1 };
   publishState();
 }
 
@@ -759,7 +758,7 @@ function renderMultiUI() {
   const st = multiState;
   const q = st.question;
   const me = st.players[myId];
-  document.getElementById('myScoreDisp').textContent = mode === 'watch' ? '觀戰模式' : `我的分數：${me ? me.score : 0}`;
+  document.getElementById('myScoreDisp').textContent = mode === 'watch' ? '觀戰模式' : (isHost ? '👑 房主控場中' : `我的分數：${me ? me.score : 0}`);
   document.getElementById('qProgress').textContent = st.round > 0 ? `第 ${st.round} 題` : '等待開局';
 
   const list = Object.entries(st.players).map(([id, p]) => ({ id, ...p }));
@@ -803,7 +802,7 @@ function renderMultiUI() {
   document.getElementById('qText').textContent = q['題目'];
 
   if (st.phase === 'playing') {
-    const locked = (mode === 'watch') || (me && me.wrongRound === st.round);
+    const locked = (mode === 'watch') || isHost || (me && me.wrongRound === st.round);
     btnT.disabled = locked; btnF.disabled = locked;
     if (me && me.wrongRound === st.round) {
       showFeedback('bad', '❌ 你這題答錯了（-1 分），等待其他玩家繼續搶答...', null);
@@ -850,7 +849,7 @@ function submitAnswer(choice) {
     soloAnswer(choice);
     return;
   }
-  if (mode !== 'multi' || multiState.phase !== 'playing') return;
+  if (mode !== 'multi' || isHost || multiState.phase !== 'playing') return;
   const elapsedMs = Math.max(10, Date.now() - multiState.startTs);
   sendAction({ type: 'ANSWER', id: myId, round: multiState.round, choice, elapsedMs });
 }
@@ -916,7 +915,7 @@ function backToLobby() {
 
 document.addEventListener('keydown', (e) => {
   const visible = !document.getElementById('gameScreen').classList.contains('hidden');
-  if (!visible || mode === 'watch') return;
+  if (!visible || mode === 'watch' || isHost) return;
   if (e.key === 'o' || e.key === 'O' || e.key === 'ArrowLeft') submitAnswer('是');
   if (e.key === 'x' || e.key === 'X' || e.key === 'ArrowRight') submitAnswer('否');
   if (mode === 'solo' && soloAnswered && (e.key === ' ' || e.key === 'Enter')) {
