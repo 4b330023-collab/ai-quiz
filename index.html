@@ -415,6 +415,8 @@ const uniqueTopics = [...new Set(ALL_QUESTIONS.map(q => q['主題']).filter(Bool
   });
 });
 
+let mode = 'solo'; // 'solo' | 'multi' | 'watch'
+
 // URL params
 const params = new URLSearchParams(window.location.search);
 if (params.get('room')) {
@@ -430,7 +432,6 @@ if (params.get('room')) {
   }
 }
 
-let mode = 'solo'; // 'solo' | 'multi' | 'watch'
 let client = null;
 let isConnected = false;
 let roomId = 'AI2026';
@@ -866,7 +867,7 @@ function showFeedback(type, titleText, q) {
 
 function updateQRCodes() {
   const r = document.getElementById('roomInput').value.trim() || roomId || 'AI2026';
-  const base = window.location.href.split('?')[0];
+  const base = window.location.protocol === 'file:' ? 'https://4b330023-collab.github.io/ai-quiz/' : window.location.href.split('?')[0];
   const playerUrl = `${base}?room=${encodeURIComponent(r)}`;
   const watchUrl = `${base}?room=${encodeURIComponent(r)}&role=watch`;
   const hostUrl = `${base}?room=${encodeURIComponent(r)}&role=host`;
@@ -889,7 +890,7 @@ function updateQRCodes() {
 document.getElementById('roomInput').addEventListener('input', updateQRCodes);
 
 function copyInviteLink() {
-  const base = window.location.href.split('?')[0];
+  const base = window.location.protocol === 'file:' ? 'https://4b330023-collab.github.io/ai-quiz/' : window.location.href.split('?')[0];
   const url = `${base}?room=${encodeURIComponent(roomId)}`;
   const watchUrl = `${base}?room=${encodeURIComponent(roomId)}&role=watch`;
   const hostUrl = `${base}?room=${encodeURIComponent(roomId)}&role=host`;
